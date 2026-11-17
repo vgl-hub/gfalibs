@@ -1381,15 +1381,12 @@ bool InSequences::updateStats() {
 bool InSequences::removeTerminalGaps() {
     
     std::vector<InPath>::iterator pathIt = inPaths.begin(); // first, remove the gaps from the paths they occur in
-    std::vector<PathComponent> pathComponents;
     
-    unsigned int uId = 0, gIdx = 0;
+    unsigned int uId = 0;
     
     while (pathIt != end(inPaths)) {
         
-        pathComponents = pathIt->getComponents();
-        
-        for (std::vector<PathComponent>::iterator componentIt = pathComponents.begin(); componentIt != pathComponents.end();) {
+        for (std::vector<PathComponent>::iterator componentIt = pathIt->pathComponents.begin(); componentIt != pathIt->pathComponents.end();) {
             
             if (componentIt->componentType == GAP) {
                 
@@ -1397,29 +1394,31 @@ bool InSequences::removeTerminalGaps() {
                 
                 auto gId = find_if(inGaps.begin(), inGaps.end(), [uId](InGap& obj) {return obj.getuId() == uId;}); // given a gap Uid, find it
                 
-                if (gId->getsId1() == gId->getsId2()) { // terminal gaps connect on themeselves
+                if (gId != inGaps.end() && gId->getsId1() == gId->getsId2()) { // terminal gaps connect on themeselves
                     
-                    gIdx = std::distance(pathComponents.begin(), componentIt); // gives us the gap index
+                    int64_t gapDist = static_cast<int64_t>(gId->getDist());
                 
-                    pathIt->pathComponents.erase(pathIt->pathComponents.begin()+gIdx); // remove the gap component from the path
+                    componentIt = pathIt->pathComponents.erase(componentIt); // remove the gap component from the path
                     
                     lg.verbose("Removed gap from paths");
                     
-                    inGaps.erase(gId); // remove the element by position, considering elements that were already removed in the loop
+                    inGaps.erase(gId);
 
-                    changeTotGapLen(-gId->getDist()); // update length of gaps
+                    changeTotGapLen(-gapDist); // update length of gaps
                     
                     lg.verbose("Removed gap from gap vector");
+                    
+                    continue;
                     
                 }
                 
             }
             
-            componentIt++;
+            ++componentIt;
             
         }
         
-        pathIt++;
+        ++pathIt;
         
     }
     
@@ -1498,7 +1497,7 @@ std::vector<unsigned int> InSequences::removeGaps(std::string* contig1, std::str
     
     std::vector<unsigned int> guIds;
 
-    unsigned int sUId1 = headersToIds[*contig1], gIdx = 0;
+    unsigned int sUId1 = headersToIds[*contig1];
     
     if (contig2 != NULL) {
     
@@ -1513,13 +1512,13 @@ std::vector<unsigned int> InSequences::removeGaps(std::string* contig1, std::str
     
         if (gId != inGaps.end()) {
             
-            gIdx = std::distance(inGaps.begin(), gId); // gives us the gap index
+            int64_t gapDist = static_cast<int64_t>(gId->getDist());
             
-            guIds.push_back((*gId).getuId());
+            guIds.push_back(gId->getuId());
         
-            inGaps.erase(inGaps.begin()+gIdx); // remove the element by position, considering elements that were already removed in the loop
+            inGaps.erase(gId);
             
-            changeTotGapLen(-gId->getDist()); // update length of gaps
+            changeTotGapLen(-gapDist); // update length of gaps
             
         }else{
             
@@ -1537,17 +1536,19 @@ std::vector<unsigned int> InSequences::removeGaps(std::string* contig1, std::str
 
             if (gId != inGaps.end()) {
                 
-                gIdx = std::distance(inGaps.begin(), gId); // gives us the gap index
+                int64_t gapDist = static_cast<int64_t>(gId->getDist());
                 
-                guIds.push_back((*gId).getuId());
+                guIds.push_back(gId->getuId());
         
-                inGaps.erase(inGaps.begin()+gIdx); // remove the element by position, considering elements that were already removed in the loop
+                it = inGaps.erase(gId);
                 
-                changeTotGapLen(-gId->getDist()); // update length of gaps
+                changeTotGapLen(-gapDist); // update length of gaps
+                
+            }else{
+                
+                break;
                 
             }
-            
-            it = gId;
             
         }
         
@@ -1561,17 +1562,16 @@ bool InSequences::flagDeletedSegment(std::string* contig1) { // flag segment as 
     
     if (contig1 != NULL) {
         
-        unsigned int sIdx = 0, sUId = headersToIds[*contig1];
+        unsigned int sUId = headersToIds[*contig1];
     
         auto sId = find_if(inSegments.begin(), inSegments.end(), [sUId](InSegment* obj) {return obj->getuId() == sUId;}); // given a node uId, find it
     
-        if (sId != inSegments.end()) {sIdx = std::distance(inSegments.begin(), sId);} // gives us the segment index
-    
-        deleted[sIdx] = true;
-        
-    }else{
-        
-        lg.verbose("Cannot detect node: " + *contig1);
+        if (sId != inSegments.end()) {
+            unsigned int sIdx = std::distance(inSegments.begin(), sId); // gives us the segment index
+            deleted[sIdx] = true;
+        }else{
+            lg.verbose("Cannot detect node: " + *contig1);
+        }
         
     }
     
@@ -1679,16 +1679,20 @@ void InSequences::resizeGap(std::string gHeader, unsigned int size) {
 
 void InSequences::removePathsFromSegment(unsigned int uId) {
     
-    for (InPath& inPath : inPaths) {
+    for (size_t i = 0; i < inPaths.size(); ) {
         
-        std::vector<PathComponent> pathComponents = inPath.getComponents();
+        std::vector<PathComponent> pathComponents = inPaths[i].getComponents();
         
         auto pathIt = find_if(pathComponents.begin(), pathComponents.end(), [uId](PathComponent& obj) {return obj.id == uId;}); // given a node uId, find if present in the given path
         
         if (pathIt != pathComponents.end()) {
         
-            removePath(inPath.getpUId());
+            removePath(inPaths[i].getpUId());
 
+        }else{
+            
+            ++i;
+            
         }
         
     }
@@ -1697,16 +1701,20 @@ void InSequences::removePathsFromSegment(unsigned int uId) {
 
 void InSequences::removePathComponents(unsigned int uId) {
     
-    for (InPath& inPath : inPaths) {
+    for (size_t i = 0; i < inPaths.size(); ) {
         
-        std::vector<PathComponent> pathComponents = inPath.getComponents();
+        std::vector<PathComponent> pathComponents = inPaths[i].getComponents();
         
         auto pathIt = find_if(pathComponents.begin(), pathComponents.end(), [uId](PathComponent& obj) {return obj.id == uId;}); // given a node uId, find if present in the given path
         
         if (pathIt != pathComponents.end()) {
         
-            removePath(inPath.getpUId());
+            removePath(inPaths[i].getpUId());
 
+        }else{
+            
+            ++i;
+            
         }
         
     }
@@ -1725,11 +1733,13 @@ void InSequences::removeSegmentInPath(unsigned int suId, InGap gap) {
         
         if (pathIt != pathComponents.end()) {
             
-            newComponents.insert(newComponents.end(), std::begin(pathComponents), pathIt-1); // subset path excluding segment to be removed
+            if (pathIt > pathComponents.begin())
+                newComponents.insert(newComponents.end(), std::begin(pathComponents), pathIt - 1); // subset path excluding segment to be removed
             
             newComponents.push_back({GAP, gap.getuId(), '0', 0, 0}); // introduce gap
             
-            newComponents.insert(newComponents.end(), pathIt+2, std::end(pathComponents)); // add remaining components
+            if (std::distance(pathIt, pathComponents.end()) >= 2)
+                newComponents.insert(newComponents.end(), pathIt + 2, std::end(pathComponents)); // add remaining components
             
             inPath.setComponents(newComponents);
             
@@ -1928,6 +1938,8 @@ void InSequences::splitPath(unsigned int guId, std::string pHeader1, std::string
         auto pathIt = find_if(pathComponents.begin(), pathComponents.end(), [guId](PathComponent& obj) {return obj.id == guId;}); // given a node uId, find if present in the given path
         
         if (pathIt != pathComponents.end()) {
+            
+            unsigned int oldPUId = inPath.getpUId();
         
             newComponents1.insert(std::end(newComponents1), std::begin(pathComponents), pathIt);
             
@@ -1949,7 +1961,7 @@ void InSequences::splitPath(unsigned int guId, std::string pHeader1, std::string
                 
             }
             
-            removePath(inPath.getpUId());
+            removePath(oldPUId);
         
             break;
             
@@ -2028,7 +2040,7 @@ void InSequences::trimPath(std::vector<PathComponent>* pathComponents, uint64_t 
     
     uint64_t traversedSize = 0, actualSize = 0, compSize = 0, newCompSize = 0, compOriginalSize = 0;
     
-    for (std::vector<PathComponent>::iterator component = pathComponents->begin(); component != pathComponents->end(); component++) {
+    for (std::vector<PathComponent>::iterator component = pathComponents->begin(); component != pathComponents->end();) {
         
         lg.verbose("New path size before iteration: " + std::to_string(actualSize));
         
@@ -2046,9 +2058,7 @@ void InSequences::trimPath(std::vector<PathComponent>* pathComponents, uint64_t 
             
             lg.verbose("Start coordinate exceeds component, removing it");
             
-            component--;
-            
-            pathComponents->erase(std::next(component));
+            component = pathComponents->erase(component);
             
             traversedSize += compSize;
             
@@ -2111,6 +2121,8 @@ void InSequences::trimPath(std::vector<PathComponent>* pathComponents, uint64_t 
         
         traversedSize += compSize;
         lg.verbose("Traversed path: " + std::to_string(traversedSize));
+        
+        ++component;
         
     }
         
@@ -2777,15 +2789,15 @@ void InSequences::maskPath(std::string pHeader, unsigned int start, unsigned int
             
             insertHash(gap.getgHeader(), gUId);
             
-            pathComponents->insert(std::next(component), {GAP, gUId, '0', 0, 0});
+            size_t compIdx = std::distance(pathComponents->begin(), component);
+
+            auto gapIt = pathComponents->insert(std::next(component), {GAP, gUId, '0', 0, 0});
             
             lg.verbose("Adding residual component of size: " + std::to_string(newEnd - newStart));
             
-            auto componentIt = find_if(pathComponents->begin(), pathComponents->end(), [gUId](PathComponent& obj) {return obj.id == gUId;});
-            
-            pathComponents->insert(std::next(componentIt), {SEGMENT, sUId, orientation, newStart, newEnd});
+            pathComponents->insert(std::next(gapIt), {SEGMENT, sUId, orientation, newStart, newEnd});
         
-            newCompSize = getComponentSize(*component, false);
+            newCompSize = getComponentSize((*pathComponents)[compIdx], false);
             lg.verbose("Component size before gap: " + std::to_string(newCompSize));
             lg.verbose("Gap component size: " + std::to_string(dist));
             lg.verbose("Component size after gap: " + std::to_string(newEnd - newStart + 1));
