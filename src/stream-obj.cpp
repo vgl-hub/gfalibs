@@ -100,8 +100,10 @@ bool membuf::decompressBuf() {
 //            std::cout<<"D:waiting for buffer being read"<<std::endl;
             std::unique_lock<std::mutex> lck(semMtx);
             semaphore.wait(lck, [this] {
-                return (bufContent == bufContent1.get()) ? !whichBuf : whichBuf;
+                return ((bufContent == bufContent1.get()) ? !whichBuf : whichBuf) || eof; // eof is also set by gzClose() if the stream is closed early
             });
+            if (eof)
+                break;
         }
     };
     
